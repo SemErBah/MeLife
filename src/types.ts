@@ -291,7 +291,7 @@ export interface Settings {
   quietStart?: string;    // sessiz saatler (Telegram), ör. "00:30"
   quietEnd?: string;      // ör. "07:00"
   pauseDate?: string;     // "bugün bana dokunma" — bu gün hiç anımsatma
-  planning?: { morning?: string; evening?: string; sunday?: string; letter?: boolean; money?: boolean; people?: boolean }; // planlama anımsatıcı saatleri ("" = kapalı)
+  planning?: { morning?: string; evening?: string; sunday?: string; letter?: boolean; money?: boolean; people?: boolean; debts?: boolean }; // planlama anımsatıcı saatleri ("" = kapalı)
   telegramChatId?: number;
   telegramLinkCode?: string;
   telegramTest?: number;  // "deneme mesajı gönder" isteği (zaman damgası)

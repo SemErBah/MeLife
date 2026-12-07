@@ -2,8 +2,7 @@ import { Download, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Field, Segmented, Toggle } from '../../components/ui';
 import { confirmAction, run, toast } from '../../store/useUI';
-import { EXPENSE_CATEGORIES } from '../constants';
-import { useFinance } from '../store/useFinance';
+import { useCategories, useFinance } from '../store/useFinance';
 import { useMoneySheets } from '../store/useMoneySheets';
 import type { Cashflow, CashflowType, TransactionCategory } from '../types';
 import { financeToday, fmt, parseAmount, parseDate } from '../utils/format';
@@ -104,6 +103,7 @@ export function BillPaySheet({ id }: { id: string }) {
 
 export function BillEditor({ id }: { id?: string }) {
   const { cashflows, saveCashflow, deleteCashflow } = useFinance();
+  const cats = useCategories();
   const close = useMoneySheets((s) => s.close);
   const opts = useSourceOptions();
   const cf = id ? cashflows.find((c) => c.id === id) : undefined;
@@ -160,7 +160,7 @@ export function BillEditor({ id }: { id?: string }) {
       {type === 'expense' && (
         <div>
           <p className="field-label">Kategori</p>
-          <Chips options={EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }))} value={category} onChange={(v) => setCategory(v as TransactionCategory)} />
+          <Chips options={cats.filter((c) => c.kind === 'expense' && (!c.hidden || c.name === category)).map((c) => ({ value: c.name, label: `${c.emoji} ${c.name}` }))} value={category} onChange={(v) => setCategory(v as TransactionCategory)} />
         </div>
       )}
       <div>
@@ -187,6 +187,8 @@ export function MoneySettings() {
   const [hint, setHint] = useState(userConfig?.salaryDayHint ? String(userConfig.salaryDayHint) : '');
   const [account, setAccount] = useState(userConfig?.salaryAssetId ? `a:${userConfig.salaryAssetId}` : '');
   const [resetText, setResetText] = useState('');
+  const [period, setPeriod] = useState<'month' | 'salary'>(userConfig?.period ?? 'salary');
+  const openSheet = useMoneySheets((s) => s.open);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,6 +198,7 @@ export function MoneySettings() {
       monthlyLimit: b > 0 ? b : 0,
       salaryDayHint: h >= 1 && h <= 31 ? h : 0,
       salaryAssetId: splitRef(account).id || '',
+      period,
     }), 'Kaydedildi')) close();
   };
 
@@ -218,7 +221,13 @@ export function MoneySettings() {
 
   return (
     <form onSubmit={save} className="space-y-6">
-      <Field label="Dönem bütçesi (isteğe bağlı)" hint="Maaştan maaşa harcamak istediğin tutar. Boş bırakırsan bütçe hiç gösterilmez.">
+      <div>
+        <p className="field-label">"Bu dönem" ne demek?</p>
+        <Segmented value={period} onChange={setPeriod} options={[{ value: 'month', label: 'Takvim ayı' }, { value: 'salary', label: 'Maaştan maaşa' }]} />
+        <p className="text-[11px] text-text-muted mt-1.5">{period === 'salary' ? 'Maaş girince yeni dönem başlar; "maaş yattı mı?" diye sorarım.' : 'Her ayın 1’inde yeni dönem başlar; maaş sorusu çıkmaz.'}</p>
+      </div>
+      <button type="button" onClick={() => openSheet({ t: 'categories' })} className="btn btn-ghost w-full">Kategorilerim</button>
+      <Field label="Dönem bütçesi (isteğe bağlı)" hint="Bir dönemde harcamak istediğin tutar. Boş bırakırsan bütçe hiç gösterilmez.">
         <input className="input num text-lg font-bold" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="—" />
       </Field>
       <div>

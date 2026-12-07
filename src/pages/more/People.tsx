@@ -7,6 +7,9 @@ import { confirmAction, run } from '../../store/useUI';
 import type { Person, Relation } from '../../types';
 import { daysBetween, longDate, shortDate } from '../../utils/date';
 import { useLogContact } from '../../hooks/useLogContact';
+import { useFinance, useLedger } from '../../finance/store/useFinance';
+import { useMoneySheets } from '../../finance/store/useMoneySheets';
+import { fmt } from '../../finance/utils/format';
 import { contactDue, nextBirthday, RELATION, sinceLabel } from '../../utils/people';
 
 const stamp = () => Date.now();
@@ -118,6 +121,8 @@ function PersonForm({ id, onDone }: { id?: string; onDone: () => void }) {
         </p>
       )}
 
+      {p && <PersonMoney personId={p.id} name={p.name} onLeave={onDone} />}
+
       <Field label="Ad"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ör: Annem, Ali Yılmaz" autoFocus={!p} /></Field>
       <div className="flex flex-wrap gap-1.5">
         {(Object.keys(RELATION) as Relation[]).map((r) => <button key={r} type="button" onClick={() => setRelation(r)} className={`pill ${relation === r ? 'active' : ''}`}>{RELATION[r]}</button>)}
@@ -167,6 +172,40 @@ function PersonForm({ id, onDone }: { id?: string; onDone: () => void }) {
         )}
       </div>
       {!p && <p className="text-[11px] text-text-muted text-center flex items-center justify-center gap-1"><UserRound size={12} /> Günlükte @{name.split(' ')[0] || 'Ad'} yazınca bu kişiye bağlanır.</p>}
+    </div>
+  );
+}
+
+/** Aranızdaki hesap: bu kişiye bağlı borç/alacaklar ve kişiyle ilgili harcamalar */
+function PersonMoney({ personId, name, onLeave }: { personId: string; name: string; onLeave: () => void }) {
+  const { debts, transactions } = useFinance();
+  const ledger = useLedger();
+  const open = useMoneySheets((s) => s.open);
+  const linked = debts.filter((d) => d.personId === personId);
+  const rows = linked.map((d) => ({ d, st: ledger.debt(d) })).filter((x) => x.st.remaining > 0);
+  const owe = rows.filter((x) => (x.d.direction ?? 'iOwe') === 'iOwe').reduce((a, x) => a + x.st.remaining, 0);
+  const owed = rows.filter((x) => x.d.direction === 'owedToMe').reduce((a, x) => a + x.st.remaining, 0);
+  const spentFor = transactions.filter((t) => t.personId === personId && t.kind !== 'debt').length;
+  if (!linked.length && !spentFor) return null;
+  const go = (fn: () => void) => { onLeave(); fn(); };
+  const net = owed - owe;
+  return (
+    <div className="rounded-2xl bg-surface-el p-3.5 space-y-2">
+      <p className="text-xs font-semibold text-text-muted">Aranızdaki hesap</p>
+      <p className="text-[15px]">
+        {!rows.length ? 'Açık bir borç ya da alacak yok.'
+          : Math.abs(net) < 0.01 ? 'Ödeşmiş durumdasınız.'
+            : net < 0 ? <>{name}'e <b className="num">{fmt(-net)}</b> borcun var.</>
+              : <>{name} sana <b className="num">{fmt(net)}</b> borçlu.</>}
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {linked.map((d) => (
+          <button key={d.id} type="button" onClick={() => go(() => open({ t: 'debt', id: d.id }))} className="pill">
+            {d.name}{ledger.debt(d).remaining > 0 ? ` · ${fmt(ledger.debt(d).remaining)}` : ' · kapandı'}
+          </button>
+        ))}
+        {spentFor > 0 && <button type="button" onClick={() => go(() => open({ t: 'allTx' }))} className="pill">{spentFor} kayıt</button>}
+      </div>
     </div>
   );
 }

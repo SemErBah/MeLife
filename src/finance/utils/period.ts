@@ -25,8 +25,10 @@ export function salaryDates(txs: Transaction[]): string[] {
 }
 
 /** Bugünü içeren dönem ve bir öncekisi */
-export function currentPeriods(txs: Transaction[], today: string): { current: Period; previous: Period } {
-  const dates = salaryDates(txs).filter((d) => d <= today);
+export type PeriodMode = 'month' | 'salary';
+
+export function currentPeriods(txs: Transaction[], today: string, mode: PeriodMode = 'salary'): { current: Period; previous: Period } {
+  const dates = mode === 'salary' ? salaryDates(txs).filter((d) => d <= today) : [];
   if (dates.length) {
     const start = dates[dates.length - 1];
     const prevStart = dates.length > 1 ? dates[dates.length - 2] : prevMonthStart(start);
@@ -43,8 +45,8 @@ export function currentPeriods(txs: Transaction[], today: string): { current: Pe
 }
 
 /** Tüm dönemler, yeniden eskiye (işlem listesi gezintisi için) */
-export function allPeriods(txs: Transaction[], today: string): Period[] {
-  const dates = salaryDates(txs).filter((d) => d <= today);
+export function allPeriods(txs: Transaction[], today: string, mode: PeriodMode = 'salary'): Period[] {
+  const dates = mode === 'salary' ? salaryDates(txs).filter((d) => d <= today) : [];
   const out: Period[] = [];
   let end = today;
   for (let i = dates.length - 1; i >= 0; i--) {

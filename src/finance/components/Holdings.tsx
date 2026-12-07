@@ -2,13 +2,13 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Field, ProgressBar, Segmented } from '../../components/ui';
 import { confirmAction, run, toast } from '../../store/useUI';
-import { ASSET_TYPES, BANKS, DEBT_TYPES } from '../constants';
-import { useFinance } from '../store/useFinance';
+import { ASSET_TYPES, BANKS } from '../constants';
+import { useFinance, useLedger } from '../store/useFinance';
 import { useMoneySheets } from '../store/useMoneySheets';
-import type { AssetType, DebtType } from '../types';
-import { debtRemaining, goalPlan, minPayment } from '../utils/finance';
-import { daysLeftLabel, daysUntil, financeToday, fmt, parseAmount, parseDate, safePct } from '../utils/format';
-import { AmountBig, Chips, DateField, TxRow } from './kit';
+import type { AssetType } from '../types';
+import { goalPlan } from '../utils/finance';
+import { financeToday, fmt, parseAmount, parseDate, safePct } from '../utils/format';
+import { AmountBig, Chips, TxRow } from './kit';
 import { splitRef, useSourceOptions } from './kitHooks';
 
 const QUANTITY_UNIT: Partial<Record<AssetType, string>> = { 'Altın': 'gram', 'Döviz': 'birim', 'Kripto': 'adet', 'Hisse': 'lot' };
@@ -18,13 +18,15 @@ const num = (s: string) => s.replace(/[^\d.,]/g, '');
 
 export function AccountSheet({ id }: { id?: string }) {
   const { assets, transactions, addAsset, updateAsset, deleteAsset } = useFinance();
+  const ledger = useLedger();
   const close = useMoneySheets((s) => s.close);
   const a = id ? assets.find((x) => x.id === id) : undefined;
+  const bal = a ? ledger.asset(a) : 0;
   const [type, setType] = useState<AssetType>(a?.type ?? 'Banka Hesabı');
   const [bank, setBank] = useState(a?.bankName ?? 'Diğer');
   const [name, setName] = useState(a?.name ?? '');
-  const [balance, setBalance] = useState(a ? String(a.currentValue).replace('.', ',') : '');
-  const [qty, setQty] = useState(a && a.amount !== a.currentValue ? String(a.amount) : '');
+  const [balance, setBalance] = useState(a ? String(bal).replace('.', ',') : '');
+  const [qty, setQty] = useState(a && a.amount !== a.currentValue && a.amount !== bal ? String(a.amount) : '');
   const unit = QUANTITY_UNIT[type];
   const recent = a ? transactions.filter((t) => [t.assetId, t.toAssetId].includes(a.id)).sort((x, y) => y.date.localeCompare(x.date)).slice(0, 5) : [];
 
@@ -61,7 +63,7 @@ export function AccountSheet({ id }: { id?: string }) {
           ? <Field label={`Miktar (${unit})`}><input className="input num" inputMode="decimal" value={qty} onChange={(e) => setQty(num(e.target.value))} placeholder="—" /></Field>
           : <Field label="Kurum"><select className="input" value={bank} onChange={(e) => setBank(e.target.value)}>{BANKS.map((b) => <option key={b}>{b}</option>)}</select></Field>}
       </div>
-      {a && <p className="text-[11px] text-text-muted -mt-2">Bakiyeyi elle düzeltmek işlem oluşturmaz; sadece rakamı günceller.</p>}
+      {a && <p className="text-[11px] text-text-muted -mt-2">Bakiyeyi elle düzeltmek işlem oluşturmaz; geçmiş kayıtlar olduğu gibi kalır, sadece bugünkü rakam düzelir.</p>}
 
       {recent.length > 0 && (
         <div>
@@ -73,138 +75,6 @@ export function AccountSheet({ id }: { id?: string }) {
       <div className="space-y-2">
         <button type="submit" disabled={!name.trim()} className="btn btn-primary w-full">{a ? 'Kaydet' : 'Ekle'}</button>
         {a && <button type="button" onClick={remove} className="btn btn-ghost w-full"><Trash2 size={16} /> Sil</button>}
-      </div>
-    </form>
-  );
-}
-
-/* ═══ Borç / kredi kartı ════════════════════════════════ */
-
-export function DebtSheet({ id }: { id?: string }) {
-  const { debts } = useFinance();
-  const d = id ? debts.find((x) => x.id === id) : undefined;
-  const [editing, setEditing] = useState(!d);
-  if (!d || editing) return <DebtForm id={d?.id} onCancel={d ? () => setEditing(false) : undefined} />;
-  return <DebtView id={d.id} onEdit={() => setEditing(true)} />;
-}
-
-function DebtView({ id, onEdit }: { id: string; onEdit: () => void }) {
-  const { debts, saveTransaction, deleteDebt } = useFinance();
-  const close = useMoneySheets((s) => s.close);
-  const opts = useSourceOptions();
-  const d = debts.find((x) => x.id === id)!;
-  const remaining = debtRemaining(d);
-  const min = minPayment(d);
-  const isCard = d.type === 'Kredi Kartı';
-  const [amount, setAmount] = useState('');
-  const [from, setFrom] = useState(opts.accounts[0]?.value ?? '');
-  const [date, setDate] = useState(financeToday());
-  const value = parseAmount(amount);
-
-  const pay = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!(value > 0)) return;
-    const f = splitRef(from);
-    const ok = await run(() => saveTransaction({
-      kind: 'transfer', isIncome: false, category: 'Diğer', amount: value, date, description: '',
-      ...(f.kind === 'a' ? { assetId: f.id } : {}), toDebtId: d.id,
-    }));
-    if (ok) {
-      toast(value >= remaining ? `"${d.name}" kapandı 🎉` : 'Ödeme kaydedildi');
-      close();
-    }
-  };
-
-  const remove = async () => {
-    if (await confirmAction({ title: `"${d.name}" silinsin mi?`, message: 'Borç kaydı silinir; geçmiş işlemler korunur.', confirmLabel: 'Sil', danger: true })
-      && await run(() => deleteDebt(d.id), 'Silindi')) close();
-  };
-
-  const days = d.dueDate ? daysUntil(d.dueDate) : null;
-  return (
-    <form onSubmit={pay} className="space-y-5">
-      <div className="text-center">
-        <p className="text-xs text-text-muted">{[d.bankName !== 'Diğer' ? d.bankName : null, d.type].filter(Boolean).join(' · ')}</p>
-        <p className="text-4xl font-extrabold num mt-1">{fmt(remaining)}</p>
-        <p className="text-xs text-text-muted mt-1">kalan{d.dueDate && days !== null ? ` · son ödeme ${parseDate(d.dueDate).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })} (${daysLeftLabel(days).toLowerCase()})` : ''}</p>
-        <div className="mt-4"><ProgressBar pct={safePct(d.paidAmount, d.totalAmount)} color="var(--accent-base)" height={6} /></div>
-        <p className="text-[11px] text-text-muted mt-1.5">{fmt(d.paidAmount)} ödendi · toplam {fmt(d.totalAmount)}{d.interestRate ? ` · aylık faiz %${d.interestRate}` : ''}</p>
-      </div>
-
-      {remaining > 0 && (
-        <>
-          <AmountBig value={amount} onChange={setAmount} />
-          <div className="flex gap-1.5 justify-center flex-wrap -mt-3">
-            {isCard && min < remaining && <button type="button" onClick={() => setAmount(String(Math.ceil(min)))} className="pill">Asgari · {fmt(Math.ceil(min))}</button>}
-            <button type="button" onClick={() => setAmount(String(remaining))} className="pill">Tamamı · {fmt(remaining)}</button>
-          </div>
-          <div>
-            <p className="field-label">Hangi hesaptan?</p>
-            <Chips options={opts.accounts} value={from} onChange={setFrom} allowEmpty="Belirtme" />
-          </div>
-          <div><p className="field-label">Tarih</p><DateField value={date} onChange={setDate} /></div>
-          <button type="submit" disabled={!(value > 0)} className="btn btn-primary w-full">Ödemeyi kaydet</button>
-        </>
-      )}
-      {isCard && <p className="text-[11px] text-text-muted text-center">Bu kartla yaptığın harcamaları "Nereden ödedin?" kısmında kartı seçerek girersen borç kendiliğinden artar.</p>}
-
-      <div className="grid grid-cols-2 gap-2">
-        <button type="button" onClick={onEdit} className="btn btn-ghost"><Pencil size={15} /> Düzenle</button>
-        <button type="button" onClick={remove} className="btn btn-ghost"><Trash2 size={15} /> Sil</button>
-      </div>
-    </form>
-  );
-}
-
-function DebtForm({ id, onCancel }: { id?: string; onCancel?: () => void }) {
-  const { debts, addDebt, updateDebt } = useFinance();
-  const close = useMoneySheets((s) => s.close);
-  const d = id ? debts.find((x) => x.id === id) : undefined;
-  const [type, setType] = useState<DebtType>(d?.type ?? 'Kredi Kartı');
-  const [name, setName] = useState(d?.name ?? '');
-  const [bank, setBank] = useState(d?.bankName ?? 'Diğer');
-  const [total, setTotal] = useState(d ? String(d.totalAmount) : '');
-  const [paid, setPaid] = useState(d ? String(d.paidAmount) : '');
-  const [interest, setInterest] = useState(d?.interestRate ? String(d.interestRate) : '');
-  const [limit, setLimit] = useState(d?.cardLimit ? String(d.cardLimit) : '');
-  const [due, setDue] = useState(d?.dueDate ?? '');
-  const isCard = type === 'Kredi Kartı';
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const totalAmount = parseAmount(total || '0');
-    if (!name.trim() || Number.isNaN(totalAmount)) return;
-    const data = {
-      name: name.trim(), type, bankName: bank, dueDate: due,
-      totalAmount, paidAmount: parseAmount(paid || '0') || 0,
-      interestRate: parseAmount(interest || '0') || 0,
-      ...(isCard && limit ? { cardLimit: parseAmount(limit) } : {}),
-    };
-    const ok = d
-      ? await run(() => updateDebt(d.id, data), 'Güncellendi')
-      : await run(() => addDebt({ ...data, isPaidOff: totalAmount > 0 && data.paidAmount >= totalAmount, createdAt: new Date().toISOString() }), 'Eklendi');
-    if (ok) (onCancel ?? close)();
-  };
-
-  return (
-    <form onSubmit={save} className="space-y-5">
-      <Chips options={DEBT_TYPES.map((t) => ({ value: t, label: t }))} value={type} onChange={(v) => setType(v as DebtType)} />
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Adı"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={isCard ? 'Bonus kart' : 'İhtiyaç kredisi'} autoFocus={!d} /></Field>
-        <Field label="Kurum"><select className="input" value={bank} onChange={(e) => setBank(e.target.value)}>{BANKS.filter((b) => b !== 'Cüzdan (Nakit)').map((b) => <option key={b}>{b}</option>)}</select></Field>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={isCard ? 'Güncel kart borcu' : 'Toplam borç'}><input className="input num text-lg font-bold" inputMode="decimal" value={total} onChange={(e) => setTotal(num(e.target.value))} placeholder="0" /></Field>
-        <Field label="Ödenen"><input className="input num" inputMode="decimal" value={paid} onChange={(e) => setPaid(num(e.target.value))} placeholder="0" /></Field>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Son ödeme tarihi"><input type="date" className="input" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
-        <Field label="Aylık faiz % (isteğe bağlı)"><input className="input num" inputMode="decimal" value={interest} onChange={(e) => setInterest(num(e.target.value))} placeholder="—" /></Field>
-      </div>
-      {isCard && <Field label="Kart limiti (asgari ödeme için)"><input className="input num" inputMode="decimal" value={limit} onChange={(e) => setLimit(num(e.target.value))} placeholder="—" /></Field>}
-      <div className="grid grid-cols-[auto_1fr] gap-2">
-        {onCancel && <button type="button" onClick={onCancel} className="btn btn-ghost">Vazgeç</button>}
-        <button type="submit" disabled={!name.trim()} className={`btn btn-primary ${onCancel ? '' : 'col-span-2'}`}>{d ? 'Kaydet' : 'Ekle'}</button>
       </div>
     </form>
   );
@@ -224,7 +94,9 @@ function GoalView({ id, onEdit }: { id: string; onEdit: () => void }) {
   const { savingsGoals, saveTransaction, deleteSavingsGoal } = useFinance();
   const close = useMoneySheets((s) => s.close);
   const opts = useSourceOptions();
-  const g = savingsGoals.find((x) => x.id === id)!;
+  const ledger = useLedger();
+  const g0 = savingsGoals.find((x) => x.id === id)!;
+  const g = { ...g0, currentAmount: ledger.goal(g0) };
   const [mode, setMode] = useState<'in' | 'out'>('in');
   const [amount, setAmount] = useState('');
   const [acc, setAcc] = useState(opts.accounts[0]?.value ?? '');

@@ -1,6 +1,8 @@
-import { ArrowLeftRight } from 'lucide-react';
-import { CAT_COLOR, categoryConfig } from '../constants';
+import { ArrowLeftRight, HandCoins } from 'lucide-react';
+import { CAT_COLOR } from '../constants';
+import { useCategories, useFinance } from '../store/useFinance';
 import { useMoneySheets } from '../store/useMoneySheets';
+import { categoryEmoji } from '../utils/categories';
 import type { Transaction, TransactionCategory } from '../types';
 import { addDaysStr } from '../utils/period';
 import { txKind } from '../utils/effects';
@@ -9,10 +11,12 @@ import { financeToday, fmt } from '../utils/format';
 /* Para ekranının küçük, ortak parçaları — sakin, kenarlıksız, tek tip */
 
 export function CatIcon({ category, size = 36 }: { category: TransactionCategory | string; size?: number }) {
-  const cfg = categoryConfig[category as TransactionCategory] ?? categoryConfig['Diğer'];
+  const cats = useCategories();
   const color = CAT_COLOR[category as TransactionCategory] ?? 'var(--text-muted)';
   return (
-    <span className="cat-bubble" style={{ '--c': color, width: size, height: size } as React.CSSProperties}>{cfg.icon}</span>
+    <span className="cat-bubble" style={{ '--c': color, width: size, height: size, fontSize: Math.round(size * 0.46) } as React.CSSProperties} aria-hidden>
+      {categoryEmoji(cats, category)}
+    </span>
   );
 }
 
@@ -67,6 +71,13 @@ export function AmountBig({ value, onChange, autoFocus }: { value: string; onCha
 
 export function Amount({ tx }: { tx: Transaction }) {
   const k = txKind(tx);
+  const debts = useFinance((st) => st.debts);
+  if (k === 'debt') {
+    const owe = (debts.find((d) => d.id === tx.debtId)?.direction ?? 'iOwe') === 'iOwe';
+    if (tx.debtAction === 'forgive') return <span className="text-[15px] font-semibold num text-text-muted">{fmt(tx.amount)}</span>;
+    const incoming = (tx.debtAction === 'add') === owe; // borç aldım / alacağımı geri aldım
+    return <span className={`text-[15px] font-semibold num ${incoming ? 'text-accent' : ''}`}>{incoming ? '+' : '−'}{fmt(tx.amount)}</span>;
+  }
   if (k === 'transfer') return <span className="text-[15px] font-semibold num text-text-muted">{fmt(tx.amount)}</span>;
   if (k === 'income' || k === 'salary') return <span className="text-[15px] font-semibold num text-accent">+{fmt(tx.amount)}</span>;
   return <span className="text-[15px] font-semibold num">−{fmt(tx.amount)}</span>;
@@ -112,6 +123,16 @@ export function TxRow({ tx }: { tx: Transaction }) {
   const n = useNames();
   const k = txKind(tx);
 
+  if (k === 'debt') {
+    const debt = n.debt(tx.debtId) ?? 'Borç';
+    const word = tx.debtAction === 'add' ? 'borç' : tx.debtAction === 'forgive' ? 'silindi' : tx.method === 'item' ? 'eşyayla ödeme' : 'ödeme';
+    return (
+      <Row onClick={() => open({ t: 'debt', id: tx.debtId, eventId: tx.id })}
+        icon={tx.countAsSpending ? <CatIcon category={tx.category} /> : <Bubble icon={<HandCoins size={16} />} color="var(--accent-base)" />}
+        title={tx.note || `${debt} · ${word}`} sub={[tx.note ? `${debt} · ${word}` : null, n.asset(tx.assetId)].filter(Boolean).join(' · ') || undefined}
+        right={<Amount tx={tx} />} />
+    );
+  }
   if (k === 'transfer') {
     const from = n.goal(tx.fromGoalId) ?? n.asset(tx.assetId) ?? '?';
     const to = n.asset(tx.toAssetId) ?? n.debt(tx.toDebtId) ?? n.goal(tx.toGoalId) ?? '?';

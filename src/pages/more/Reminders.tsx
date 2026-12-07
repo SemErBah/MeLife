@@ -114,6 +114,13 @@ export default function Reminders() {
           </div>
           <div className="flex items-center justify-between gap-4">
             <div>
+              <p className="text-sm font-semibold">Borç taksitleri</p>
+              <p className="text-xs text-text-muted mt-0.5">Planlı borçta taksit günü: "Ödedin mi?" (10:00, ayda bir; "Sonra" dersen 3 gün sonra)</p>
+            </div>
+            <Toggle checked={planning.debts !== false} onChange={(v) => setPlanning({ debts: v })} label="Borç taksitleri" />
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <div>
               <p className="text-sm font-semibold">İnsanlar</p>
               <p className="text-xs text-text-muted mt-0.5">Doğum günleri ve "uzun zamandır konuşmadın" soruları (10:30)</p>
             </div>

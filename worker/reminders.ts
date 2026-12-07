@@ -8,8 +8,8 @@
 import { cert, initializeApp } from 'firebase-admin/app';
 import { FieldPath, FieldValue, getFirestore, type DocumentReference, type Firestore, type Query } from 'firebase-admin/firestore';
 import type { Contact, DayLog, Person, Settings, Task, Tracker } from '../src/types';
-import type { Cashflow, Transaction, UserConfig } from '../src/finance/types';
-import { ACK, doneValue, istanbulClock, ONLY_NOTIFY, parseAction, planUserMessages, type Clock } from './core';
+import type { Cashflow, Debt, Transaction, UserConfig } from '../src/finance/types';
+import { ACK, doneValue, installmentsDue, istanbulClock, ONLY_NOTIFY, parseAction, planUserMessages, type Clock } from './core';
 import { answer, editText, getUpdates, send, type Update } from './telegram';
 import { weekSummary } from '../src/utils/review';
 import { weeklyLetter } from '../src/utils/letter';
@@ -55,12 +55,13 @@ function watchDoc<T>(ref: DocumentReference): Promise<() => T | undefined> {
 interface Live {
   trackers: () => Tracker[];
   tasks: () => Task[];
-  snoozes: () => { id: string; trackerId?: string; fireAt: number }[];
+  snoozes: () => { id: string; trackerId?: string; debtId?: string; month?: string; fireAt: number }[];
   days: () => DayLog[];
   sent: () => { id: string }[];
   people: () => Person[];
   cashflows: () => Cashflow[];
   transactions: () => Transaction[];
+  debts: () => Debt[];
   config: () => UserConfig | undefined;
 }
 
@@ -81,18 +82,19 @@ async function liveOf(user: UserRef): Promise<Live> {
   if (user.live) return user.live;
   const { ref, uid } = user;
   const since = addDays(istanbulClock(new Date()).date, -15);
-  const [trackers, tasks, snoozes, days, sent, people, cashflows, transactions, config] = await Promise.all([
+  const [trackers, tasks, snoozes, days, sent, people, cashflows, transactions, debts, config] = await Promise.all([
     watch<Tracker>(ref.collection('trackers')),
     watch<Task>(ref.collection('tasks')),
-    watch<{ id: string; trackerId?: string; fireAt: number }>(ref.collection('snoozes')),
+    watch<{ id: string; trackerId?: string; debtId?: string; month?: string; fireAt: number }>(ref.collection('snoozes')),
     watch<DayLog>(ref.collection('days').where(FieldPath.documentId(), '>=', since)),
     watch<{ id: string }>(ref.collection('sent').where('at', '>', Date.now() - 2 * 86_400_000)),
     watch<Person>(ref.collection('people')),
     watch<Cashflow>(db.collection('cashflows').where('userId', '==', uid)),
     watch<Transaction>(db.collection('transactions').where('userId', '==', uid)),
+    watch<Debt>(db.collection('debts').where('userId', '==', uid)),
     watchDoc<UserConfig>(ref.collection('app').doc('config')),
   ]);
-  user.live = { trackers, tasks, snoozes, days, sent, people, cashflows, transactions, config };
+  user.live = { trackers, tasks, snoozes, days, sent, people, cashflows, transactions, debts, config };
   return user.live;
 }
 
@@ -155,6 +157,22 @@ async function handleUpdates(users: UserRef[], offset: number, waitSec: number):
             const contacts: Contact[] = [{ date: action.date, kind: 'talk' as const }, ...(person.contacts ?? [])].slice(0, 60);
             await pRef.set({ lastContact: action.date, contacts }, { merge: true });
           }
+        } else if (action.kind === 'inst') {
+          const live = await liveOf(user);
+          const today = istanbulClock(new Date()).date;
+          const due = installmentsDue(live.debts(), live.transactions(), today).find((i) => i.debt.id === action.debtId && i.month === action.month);
+          if (!due) { await answer(cq.id, 'Bu ayın taksiti zaten kapanmış'); continue; }
+          const owe = (due.debt.direction ?? 'iOwe') === 'iOwe';
+          await db.collection('transactions').add({
+            userId: user.uid, kind: 'debt', debtAction: 'pay', debtId: due.debt.id, amount: due.left, date: today,
+            description: `${due.debt.name} · ${owe ? 'ödeme' : 'tahsilat'}`, category: 'Diğer', isIncome: false, method: 'other', note: 'Telegram’dan',
+            ...(due.debt.personId ? { personId: due.debt.personId } : {}),
+          });
+        } else if (action.kind === 'instLater') {
+          await user.ref.collection('snoozes').add({ debtId: action.debtId, month: action.month, fireAt: Date.now() + 3 * 86_400_000 });
+        } else if (action.kind === 'instSkip') {
+          const pending = (await user.ref.collection('snoozes').where('debtId', '==', action.debtId).get()).docs;
+          await Promise.all(pending.map((d) => d.ref.delete()));
         }
         await answer(cq.id, ACK[action.kind]);
         await editText(cq.message.chat.id, cq.message.message_id, `${cq.message.text ?? ''}\n\n<i>${ACK[action.kind]}</i>`);
@@ -203,7 +221,7 @@ async function runUser(user: UserRef, clock: Clock, fromMin: number) {
   const messages = planUserMessages({
     settings, trackers: live.trackers(), day: live.days().find((d) => d.id === clock.date),
     tasks: live.tasks().filter((t) => t.forDate === clock.date), cashflows: live.cashflows(), transactions: live.transactions(),
-    snoozes, clock, fromMin, appUrl: APP_URL, skipped, salaryDayHint: live.config()?.salaryDayHint, letter, people: live.people(),
+    snoozes, clock, fromMin, appUrl: APP_URL, skipped, salaryDayHint: live.config()?.salaryDayHint, letter, people: live.people(), debts: live.debts(),
   });
 
   let sent = 0;

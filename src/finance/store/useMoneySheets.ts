@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Transaction } from '../types';
+import type { DebtDirection, Transaction } from '../types';
 
 /* Para'nın alt sayfaları — aynı anda bir tane açık */
 export type MoneySheet =
@@ -7,7 +7,9 @@ export type MoneySheet =
   | { t: 'salary' }
   | { t: 'billPay'; id: string }
   | { t: 'bill'; id?: string }
-  | { t: 'debt'; id?: string }
+  | { t: 'debt'; id?: string; eventId?: string; direction?: DebtDirection }
+  | { t: 'categories' }
+  | { t: 'debts' }
   | { t: 'goal'; id?: string }
   | { t: 'account'; id?: string }
   | { t: 'allTx' }

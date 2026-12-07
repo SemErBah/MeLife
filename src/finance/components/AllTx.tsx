@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { EXPENSE_CATEGORIES } from '../constants';
-import { useFinance } from '../store/useFinance';
+import { useStore } from '../../store/useStore';
+import { useCategories, useFinance } from '../store/useFinance';
 import { useMoneySheets } from '../store/useMoneySheets';
 import { isIncomeLike, isSpending } from '../utils/effects';
 import { financeToday, fmt, parseDate } from '../utils/format';
@@ -11,12 +11,18 @@ import { Chips, TxRow } from './kit';
 const fmtDay = (d: string) => parseDate(d).toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long' });
 const fmtShort = (d: string) => parseDate(d).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
 
+const haystack = (t: { description: string; category: string; note?: string; items?: { name: string }[]; tags?: string[] }) =>
+  [t.description, t.category, t.note, ...(t.items ?? []).map((i) => i.name), ...(t.tags ?? [])].filter(Boolean).join(' ').toLocaleLowerCase('tr-TR');
+
 /** Tam işlem listesi: dönem dönem (maaştan maaşa), arama, kategori */
 export default function AllTx() {
-  const { transactions } = useFinance();
+  const { transactions, userConfig, debts } = useFinance();
+  const cats = useCategories();
+  const people = useStore((s) => s.people);
+  const [person, setPerson] = useState('');
   const close = useMoneySheets((s) => s.close);
   const today = financeToday();
-  const periods = useMemo(() => allPeriods(transactions, today), [transactions, today]);
+  const periods = useMemo(() => allPeriods(transactions, today, userConfig?.period ?? 'salary'), [transactions, today, userConfig?.period]);
   const [i, setI] = useState(0);
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
@@ -25,8 +31,10 @@ export default function AllTx() {
   const list = transactions
     .filter((t) => inPeriod(t.date, p))
     .filter((t) => !cat || t.category === cat)
-    .filter((t) => !q.trim() || `${t.description} ${t.category}`.toLocaleLowerCase('tr-TR').includes(q.trim().toLocaleLowerCase('tr-TR')))
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .filter((t) => !person || t.personId === person || debts.some((d) => d.personId === person && d.id === (t.debtId ?? t.toDebtId)))
+    .filter((t) => !q.trim() || haystack(t).includes(q.trim().toLocaleLowerCase('tr-TR')))
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? ''));
+  const usedPeople = people.filter((p) => transactions.some((t) => t.personId === p.id) || debts.some((d) => d.personId === p.id));
   const spent = list.filter(isSpending).reduce((s, t) => s + t.amount, 0);
   const income = list.filter(isIncomeLike).reduce((s, t) => s + t.amount, 0);
   const groups = list.reduce<{ date: string; items: typeof list }[]>((acc, t) => {
@@ -57,10 +65,11 @@ export default function AllTx() {
           <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-text-muted" />
           <input type="search" className="input pl-11" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ara: kahve, kira…" />
         </div>
-        <Chips options={[...EXPENSE_CATEGORIES, 'Gelir'].map((c) => ({ value: c, label: c }))} value={cat} onChange={setCat} allowEmpty="Hepsi" />
+        <Chips options={cats.filter((c) => !c.hidden || transactions.some((t) => t.category === c.name)).map((c) => ({ value: c.name, label: `${c.emoji} ${c.name}` }))} value={cat} onChange={setCat} allowEmpty="Hepsi" />
+        {usedPeople.length > 0 && <Chips options={usedPeople.map((p) => ({ value: p.id, label: p.name }))} value={person} onChange={setPerson} allowEmpty="Herkes" />}
 
         {groups.length === 0 ? (
-          <p className="text-sm text-text-muted text-center py-16">Bu dönemde {q || cat ? 'eşleşen ' : ''}kayıt yok.</p>
+          <p className="text-sm text-text-muted text-center py-16">Bu dönemde {q || cat || person ? 'eşleşen ' : ''}kayıt yok.</p>
         ) : groups.map((g) => {
           const daySpent = g.items.filter(isSpending).reduce((s, t) => s + t.amount, 0);
           return (

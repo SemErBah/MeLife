@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Settings, Task, Tracker } from '../src/types';
-import { doneValue, inWindow, isQuiet, istanbulClock, parseAction, planUserMessages, type UserInput } from './core';
+import type { Debt, Transaction } from '../src/finance/types';
+import { doneValue, inWindow, installmentsDue, isQuiet, istanbulClock, parseAction, planUserMessages, type UserInput } from './core';
 
 const S = (p: Partial<Settings> = {}): Settings => ({ onboarded: true, dayStartHour: 4, theme: 'dark', startDate: '2026-10-01', showStreak: false, ...p });
 const tr = (p: Partial<Tracker>): Tracker => ({ id: 'dis', name: 'Diş fırçala', icon: 'brush', category: 'order', type: 'check', order: 0, active: true, reminders: [{ time: '07:15', on: true }], ...p });
@@ -101,5 +102,42 @@ describe('insan hatırlatmaları', () => {
     expect(m.some((x) => x.key.startsWith('pc_ali_'))).toBe(true);
     const off = planUserMessages(base({ ...at1030, settings: S({ planning: { people: false } }), people: [p] }));
     expect(off.some((x) => x.key.startsWith('pc_'))).toBe(false);
+  });
+});
+
+describe('borç taksiti', () => {
+  // 2026-12-07 Pazartesi, İstanbul 10:01
+  const dec = istanbulClock(new Date('2026-12-07T07:01:00Z'));
+  const ali: Debt = {
+    id: 'ali', name: 'Ali', direction: 'iOwe', kind: 'person', type: 'Diğer', totalAmount: 10000, paidAmount: 0,
+    openingAmount: 10000, openingPaid: 0, interestRate: 0, dueDate: '', isPaidOff: false, createdAt: '2026-12-01',
+    plan: { startMonth: '2026-12', day: 5, installments: Array(10).fill(1000), since: '2026-12-01' },
+  };
+  const pay300: Transaction = { id: 'p1', kind: 'debt', debtAction: 'pay', debtId: 'ali', amount: 300, date: '2026-12-03', description: '', category: 'Hediye', isIncome: false, method: 'item', countAsSpending: true };
+  const at10 = (p: Partial<UserInput> = {}) => base({ trackers: [], clock: dec, fromMin: 9 * 60 + 59, debts: [ali], transactions: [pay300], ...p });
+
+  it('taksit günü geçince kalan tutarla bir kez sorar', () => {
+    const m = planUserMessages(at10()).filter((x) => x.key.startsWith('inst_'));
+    expect(m).toHaveLength(1);
+    expect(m[0].key).toBe('inst_ali_2026-12');
+    expect(m[0].text).toContain('1.000 ₺');
+    expect(m[0].text).toContain('300 ₺ ödendi, 700 ₺ kaldı');
+    expect(m[0].buttons?.[0][0].data).toBe('i|ali|2026-12');
+  });
+  it('taksit günü gelmediyse, kapatıldıysa ya da ödendiyse sormaz', () => {
+    expect(planUserMessages(at10({ debts: [{ ...ali, plan: { ...ali.plan!, day: 20 } }] })).some((x) => x.key.startsWith('inst_'))).toBe(false);
+    expect(planUserMessages(at10({ settings: S({ planning: { debts: false } }) })).some((x) => x.key.startsWith('inst_'))).toBe(false);
+    const full = { ...pay300, id: 'p2', amount: 700, method: 'cash' as const };
+    expect(planUserMessages(at10({ transactions: [pay300, full] })).some((x) => x.key.startsWith('inst_'))).toBe(false);
+  });
+  it('"Sonra" ertelemesi zamanı gelince bir daha sorar', () => {
+    const z = { id: 'z1', debtId: 'ali', month: '2026-12', fireAt: dec.ms - 1 };
+    expect(planUserMessages(at10({ fromMin: 11 * 60, snoozes: [z] })).map((x) => x.key)).toContain('z_z1');
+    expect(installmentsDue([ali], [pay300], '2026-12-07')[0]).toMatchObject({ left: 700, ready: true });
+  });
+  it('düğme verisi çözülür', () => {
+    expect(parseAction('i|ali|2026-12')).toEqual({ kind: 'inst', debtId: 'ali', month: '2026-12' });
+    expect(parseAction('il|ali|2026-12')?.kind).toBe('instLater');
+    expect(parseAction('is|ali|2026-12')?.kind).toBe('instSkip');
   });
 });

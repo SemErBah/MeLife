@@ -215,14 +215,17 @@ function CheckoutForm({ tripId, lines: initial, removeIds, stats: allStats, onDo
     e.preventDefault();
     if (!lines.length) return;
     const data = { date, time, store: store.trim(), items: lines, total, ...(trip ? {} : { createdAt: stamp() }) };
+    let savedId = tripId ?? '';
     const ok = await run(async () => {
-      await saveItem<ShopTrip>('shopTrips', data, tripId);
+      savedId = await saveItem<ShopTrip>('shopTrips', data, tripId);
       await Promise.all(removeIds.map((id) => removeItem('shopping', id)));
     }, trip ? 'Kaydedildi' : 'Alışveriş kaydedildi');
     if (!ok) return;
     onDone();
     if (toMoney && total > 0) {
-      openMoney({ t: 'editor', preset: { kind: 'expense', category: 'Market', amount: total, date, description: store.trim() ? `${store.trim()} alışverişi` : 'Alışveriş' } });
+      openMoney({ t: 'editor', preset: { kind: 'expense', category: 'Market', amount: total, date, description: store.trim() ? `${store.trim()} alışverişi` : 'Alışveriş',
+        ...(time ? { time } : {}), ...(savedId ? { shopTripId: savedId } : {}),
+        items: lines.map((l) => (l.price ? { name: l.name, amount: l.price } : { name: l.name })) } });
     }
   };
 

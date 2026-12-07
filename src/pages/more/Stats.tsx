@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react';
 import { Segmented } from '../../components/ui';
 import { CATEGORIES, SCALE_FACES } from '../../constants';
 import { TrackerIcon } from '../../components/TrackerIcon';
-import { useFinance } from '../../finance/store/useFinance';
+import { useCategories, useFinance } from '../../finance/store/useFinance';
+import { categoryEmoji } from '../../finance/utils/categories';
 import { fmt, financeToday } from '../../finance/utils/format';
-import { allPeriods, spentIn } from '../../finance/utils/period';
+import { allPeriods, byCategory, spentIn } from '../../finance/utils/period';
 import { useDoneCtx } from '../../hooks/useDay';
 import { useStore } from '../../store/useStore';
 import { fmtMinutes, shortDate } from '../../utils/date';
@@ -177,13 +178,40 @@ export default function Stats() {
 }
 
 function MoneyBlock() {
-  const { transactions } = useFinance();
-  const periods = useMemo(() => allPeriods(transactions, financeToday()).slice(0, 6).reverse(), [transactions]);
+  const { transactions, userConfig } = useFinance();
+  const cats = useCategories();
+  const mode = userConfig?.period ?? 'salary';
+  const all = useMemo(() => allPeriods(transactions, financeToday(), mode), [transactions, mode]);
+  const periods = all.slice(0, 6).reverse();
   const data = periods.map((p) => ({ label: shortDate(p.start), value: spentIn(transactions, p) || null }));
   if (!data.some((d) => d.value)) return null;
+  // Kategori dağılımı: bu dönem ve önceki dönem birlikte (dönem başında da anlamlı olsun)
+  const span = all.slice(0, 2);
+  const byCat: Record<string, number> = {};
+  for (const p of span) for (const [c, v] of Object.entries(byCategory(transactions, p))) byCat[c] = (byCat[c] ?? 0) + v;
+  const rows = Object.entries(byCat).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const total = rows.reduce((a, r) => a + r[1], 0);
   return (
-    <Block title="Harcama" summary="dönem dönem (maaştan maaşa)">
-      <Bars data={data} color="var(--text-muted)" fmtV={fmt} height={80} />
-    </Block>
+    <>
+      <Block title="Harcama" summary={mode === 'salary' ? 'dönem dönem (maaştan maaşa)' : 'ay ay'}>
+        <Bars data={data} color="var(--text-muted)" fmtV={fmt} height={80} />
+      </Block>
+      {rows.length > 0 && (
+        <Block title="Nereye gidiyor" summary={span.length > 1 ? 'bu ve önceki dönem' : 'bu dönem'}>
+          <ul className="space-y-2.5">
+            {rows.map(([c, v]) => (
+              <li key={c} className="flex items-center gap-3 text-sm">
+                <span className="w-6 text-center text-lg" aria-hidden>{categoryEmoji(cats, c)}</span>
+                <span className="w-24 truncate font-medium">{c}</span>
+                <span className="flex-1 h-2 rounded-full bg-surface-el overflow-hidden">
+                  <span className="block h-full rounded-full" style={{ width: `${(v / rows[0][1]) * 100}%`, background: 'var(--text-muted)', opacity: 0.55 }} />
+                </span>
+                <span className="num text-xs w-24 text-right">{fmt(v)} <span className="text-text-muted">%{Math.round((v / total) * 100)}</span></span>
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
+    </>
   );
 }

@@ -62,3 +62,11 @@ export const onCashflowsChange = watch<Cashflow>(COL.cashflows);
 export const addBudgetLimit = (data: Omit<BudgetLimit, 'id'>) => add(COL.limits, data);
 export const deleteBudgetLimit = (id: string) => b().remove(COL.limits, id);
 export const onBudgetLimitsChange = watch<BudgetLimit>(COL.limits);
+
+/* v3: güvenlik kopyası ve fiş fotoğrafları */
+export async function saveBackup(name: string, data: Record<string, unknown[]>) {
+  await Promise.all(Object.entries(data).map(([col, items]) => b().set(`fin_${name}`, col, { col, at: Date.now(), json: JSON.stringify(items) }, false)));
+}
+export const savePhoto = (dataUrl: string) => add('fin_photos', { dataUrl, at: Date.now() });
+export const getPhoto = async (id: string) => (b().peek('fin_photos', id)?.dataUrl as string | undefined) ?? null;
+export const deletePhoto = (id: string) => b().remove('fin_photos', id);

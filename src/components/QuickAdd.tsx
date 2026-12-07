@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { ArrowLeftRight, Banknote, BookHeart, GraduationCap, Lightbulb, ListTodo, Minus, Plus, Repeat, ShoppingCart } from 'lucide-react';
+import { ArrowLeftRight, Banknote, BookHeart, HandCoins, GraduationCap, Lightbulb, ListTodo, Minus, Plus, Repeat, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
 import { CATEGORIES } from '../constants';
 import { TrackerIcon } from './TrackerIcon';
@@ -15,6 +15,7 @@ import { useLogContact } from '../hooks/useLogContact';
 const MONEY_OPTIONS: { label: string; icon: React.ReactNode; sheet: MoneySheet }[] = [
   { label: 'Harcama', icon: <Minus size={18} />, sheet: { t: 'editor', preset: { kind: 'expense' } } },
   { label: 'Gelir', icon: <Plus size={18} />, sheet: { t: 'editor', preset: { kind: 'income', isIncome: true } } },
+  { label: 'Borç / alacak', icon: <HandCoins size={18} />, sheet: { t: 'debts' } },
   { label: 'Transfer', icon: <ArrowLeftRight size={18} />, sheet: { t: 'editor', preset: { kind: 'transfer' } } },
   { label: 'Maaş yattı', icon: <Banknote size={18} />, sheet: { t: 'salary' } },
   { label: 'Fatura', icon: <Repeat size={18} />, sheet: { t: 'bill' } },

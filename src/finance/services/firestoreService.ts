@@ -233,3 +233,41 @@ export function onBudgetLimitsChange(cb: (items: BudgetLimit[]) => void): Unsubs
     cb(items);
   });
 }
+
+/* ── v3: güvenlik kopyası ve fiş fotoğrafları (users/{uid}/… altında) ── */
+
+/** Taşımadan önce tüm Para verisinin kopyası; büyük listeler parçalara bölünür (belge sınırı 1 MiB) */
+export async function saveBackup(name: string, data: Record<string, unknown[]>): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Giriş yapın');
+  const CHUNK = 800;
+  const jobs: Promise<void>[] = [];
+  for (const [col, items] of Object.entries(data)) {
+    for (let i = 0; i * CHUNK < Math.max(items.length, 1); i++) {
+      jobs.push(setDoc(doc(db, 'users', uid, name, `${col}_${i}`), {
+        col, part: i, at: Date.now(), json: JSON.stringify(items.slice(i * CHUNK, (i + 1) * CHUNK)),
+      }));
+    }
+  }
+  await Promise.all(jobs);
+}
+
+export async function savePhoto(dataUrl: string): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Giriş yapın');
+  const ref = await addDoc(collection(db, 'users', uid, 'moneyPhotos'), { dataUrl, at: Date.now() });
+  return ref.id;
+}
+
+export async function getPhoto(id: string): Promise<string | null> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return null;
+  const snap = await getDoc(doc(db, 'users', uid, 'moneyPhotos', id));
+  return snap.exists() ? (snap.data().dataUrl as string) : null;
+}
+
+export async function deletePhoto(id: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  await deleteDoc(doc(db, 'users', uid, 'moneyPhotos', id));
+}

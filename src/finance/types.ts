@@ -7,6 +7,16 @@ export interface UserConfig {
   salaryDayHint?: number;     // maaşın yaklaşık günü (ilk tahmin için)
   salaryAssetId?: string;     // maaşın yattığı hesap
   theme?: 'light' | 'dark' | 'system';
+  categories?: MoneyCategory[]; // kullanıcının kendi kategorileri (v3)
+  period?: 'month' | 'salary';  // "bu dönem": takvim ayı ya da maaştan maaşa
+  migratedV3?: boolean;
+}
+
+export interface MoneyCategory {
+  name: string;               // işlemlerde category alanı bu adı taşır
+  emoji: string;
+  kind: 'expense' | 'income';
+  hidden?: boolean;
 }
 
 export type AssetType = 'Banka Hesabı' | 'Altın' | 'Döviz' | 'Nakit' | 'Kripto' | 'Hisse' | 'Diğer';
@@ -35,21 +45,42 @@ export interface Asset {
   bankName?: BankName | string;
   type: AssetType;
   amount: number;
-  currentValue: number;
+  currentValue: number;       // önbellek: hesaplanan bakiye (eski sürümler okur)
+  openingBalance?: number;    // v3: bakiye = açılış + kayıtların etkisi
+  archived?: boolean;
   dateAdded: string;
 }
 
 export type DebtType = 'Ek Hesap' | 'Kredi Kartı' | 'Kredi' | 'Diğer';
 
+export type DebtDirection = 'iOwe' | 'owedToMe';
+export type DebtKind = 'person' | 'loan' | 'card' | 'overdraft' | 'other';
+
+/** Taksit planı: startMonth'tan itibaren her ay bir taksit. Rehberdir, zorunluluk değil. */
+export interface DebtPlan {
+  startMonth: string;         // "2026-12"
+  day?: number;               // ayın kaçı (hatırlatma için)
+  installments: number[];     // ay ay tutarlar (eşit olmak zorunda değil)
+  since: string;              // planın kurulduğu gün: bu tarihten sonraki ödemeler plana sayılır
+}
+
 export interface Debt {
   id: string;
   userId?: string;
   name: string;
+  direction?: DebtDirection;  // yoksa 'iOwe' (eski kayıtlar)
+  kind?: DebtKind;            // yoksa type'tan türetilir
+  personId?: string;          // İnsanlar'dan kişi
+  note?: string;
+  openingAmount?: number;     // v3: başlangıç borcu (kayıtlardan önceki)
+  openingPaid?: number;       // v3: taşınan eski ödenmiş tutar
+  plan?: DebtPlan;
+  planHistory?: DebtPlan[];
   bankName?: BankName | string;
   type: DebtType;
   cardLimit?: number;
-  totalAmount: number;
-  paidAmount: number;
+  totalAmount: number;        // önbellek (eski sürümler okur)
+  paidAmount: number;         // önbellek
   interestRate: number; // aylık %
   dueDate: string;
   paidOffAt?: string;
@@ -69,7 +100,8 @@ export type TransactionCategory =
   | 'Eğitim'
   | 'Abonelik'
   | 'Gelir'
-  | 'Diğer';
+  | 'Diğer'
+  | (string & {});            // v3: kullanıcının kendi kategorileri
 
 export interface BudgetLimit {
   id: string;
@@ -79,7 +111,14 @@ export interface BudgetLimit {
 }
 
 /** İşlem türü. Eski kayıtlarda yok: isIncome'dan türetilir. */
-export type TxKind = 'expense' | 'income' | 'salary' | 'transfer';
+export type TxKind = 'expense' | 'income' | 'salary' | 'transfer' | 'debt';
+
+/** Borç olayları: ödeme/tahsilat, borcun artması, silinmesi (helalleşme) */
+export type DebtAction = 'pay' | 'add' | 'forgive';
+/** Ödemenin şekli */
+export type PayMethod = 'cash' | 'account' | 'item' | 'offset' | 'other';
+
+export interface TxItem { name: string; amount?: number }
 
 export interface Transaction {
   id: string;
@@ -97,6 +136,17 @@ export interface Transaction {
   toDebtId?: string;     // transfer hedefi: borç/kart ödemesi
   toGoalId?: string;     // transfer hedefi: kumbara
   billId?: string;       // hangi abonelik/faturadan geldiği
+  // v3 — hepsi isteğe bağlı
+  debtAction?: DebtAction;     // kind: 'debt' ise
+  method?: PayMethod;
+  countAsSpending?: boolean;   // borç ödemesi harcamalarda da görünsün
+  note?: string;
+  personId?: string;
+  items?: TxItem[];
+  photoId?: string;            // fiş fotoğrafı: users/{uid}/moneyPhotos/{id} (listeyi şişirmesin)
+  tags?: string[];
+  time?: string;               // "14:32"
+  shopTripId?: string;
 }
 
 export interface SavingsGoal {
@@ -104,7 +154,8 @@ export interface SavingsGoal {
   userId?: string;
   name: string;
   targetAmount: number;
-  currentAmount: number;
+  currentAmount: number;      // önbellek
+  openingAmount?: number;     // v3
   deadline?: string;
   createdAt: string;
 }

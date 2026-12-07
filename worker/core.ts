@@ -2,7 +2,9 @@
    Uygulamanın kendi kurallarını kullanır: rutin yapıldıysa sorma, fatura/maaş soruları, mektup. */
 
 import type { DayLog, Person, Settings, Task, Tracker } from '../src/types';
-import type { Cashflow, Transaction } from '../src/finance/types';
+import type { Cashflow, Debt, Transaction } from '../src/finance/types';
+import { buildLedger } from '../src/finance/utils/ledger';
+import { monthLabel, planPayments, planView } from '../src/finance/utils/plan';
 import { isDone, isScheduled } from '../src/utils/trackers';
 import { dueBills, shouldAskSalary } from '../src/finance/utils/period';
 import { contactDue, nextBirthday, sinceLabel } from '../src/utils/people';
@@ -61,7 +63,7 @@ export interface UserInput {
   tasks: Task[];
   cashflows: Cashflow[];
   transactions: Transaction[];
-  snoozes: { id: string; trackerId?: string; taskId?: string; fireAt: number }[];
+  snoozes: { id: string; trackerId?: string; taskId?: string; debtId?: string; month?: string; fireAt: number }[];
   clock: Clock;
   fromMin: number;       // son çalışmanın dakikası
   skipped?: string[];    // bugün "geç" denen rutinler
@@ -69,6 +71,7 @@ export interface UserInput {
   appUrl: string;
   letter?: string;       // Pazar mektubu (hazırsa)
   people?: Person[];
+  debts?: Debt[];
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -113,6 +116,11 @@ export function planUserMessages(x: UserInput): Outgoing[] {
   // 2) Ertelenenler
   for (const z of x.snoozes) {
     if (z.fireAt > c.ms) continue;
+    if (z.debtId) {
+      const due = installmentsDue(x.debts ?? [], x.transactions, c.date).find((i) => i.debt.id === z.debtId && i.month === z.month);
+      if (due && p0(s).debts !== false) out.push({ key: `z_${z.id}`, ...installmentMessage(due) });
+      continue;
+    }
     const t = x.trackers.find((tr) => tr.id === z.trackerId);
     if (t && !isDone(t, x.day, c.date, { tasksFor: () => 0 })) {
       out.push({ key: `z_${z.id}`, text: `Tekrar soruyorum: ${routineText(t)}`, buttons: routineButtons(t, c.date, x.appUrl) });
@@ -154,6 +162,13 @@ export function planUserMessages(x: UserInput): Outgoing[] {
     }
   }
 
+  // 5b) Borç taksitleri (10:00, ayda bir kez; "Sonra" denirse 3 gün sonra bir daha)
+  if (p.debts !== false && x.debts?.length && inWindow(10 * 60, x.fromMin, c.minutes)) {
+    for (const i of installmentsDue(x.debts, x.transactions, c.date)) {
+      if (i.ready) out.push({ key: `inst_${i.debt.id}_${i.month}`, ...installmentMessage(i) });
+    }
+  }
+
   // 6) İnsanlar (10:30): doğum günü 3 gün önce ve günü; uzun süredir konuşulmayanlara haftada en fazla bir soru
   if (p.people !== false && x.people?.length && inWindow(10 * 60 + 30, x.fromMin, c.minutes)) {
     for (const person of x.people) {
@@ -171,6 +186,38 @@ export function planUserMessages(x: UserInput): Outgoing[] {
   return out;
 }
 
+const p0 = (s: Settings) => s.planning ?? {};
+const tl = (n: number) => `${Math.round(n).toLocaleString('tr-TR')} ₺`;
+
+export interface InstallmentDue { debt: Debt; month: string; due: number; paid: number; left: number; ready: boolean }
+
+/** Planlı borçlarda bu ayın açık taksitleri (ready: taksit günü geldi mi) */
+export function installmentsDue(debts: Debt[], txs: Transaction[], date: string): InstallmentDue[] {
+  const ledger = buildLedger(txs, debts);
+  const day = Number(date.slice(8));
+  const out: InstallmentDue[] = [];
+  for (const d of debts) {
+    if (!d.plan || ledger.debt(d).remaining <= 0) continue;
+    const m = planView(d.plan, planPayments(d.plan, txs, d.id), date).current;
+    if (!m || m.left <= 0) continue;
+    out.push({ debt: d, month: m.month, due: m.due, paid: m.paid, left: Math.min(m.left, ledger.debt(d).remaining), ready: day >= (d.plan.day ?? 1) });
+  }
+  return out;
+}
+
+export function installmentMessage(i: InstallmentDue): Pick<Outgoing, 'text' | 'buttons'> {
+  const owe = (i.debt.direction ?? 'iOwe') === 'iOwe';
+  const month = monthLabel(i.month, false);
+  const partial = i.paid > 0 ? ` (${tl(i.paid)} ${owe ? 'ödendi' : 'geldi'}, ${tl(i.left)} kaldı)` : '';
+  return {
+    text: `💸 ${esc(i.debt.name)} · ${month} taksiti: <b>${tl(i.due)}</b>${partial}. ${owe ? 'Ödedin mi?' : 'Geldi mi?'}`,
+    buttons: [
+      [{ text: owe ? `Ödedim ✓ (${tl(i.left)})` : `Geldi ✓ (${tl(i.left)})`, data: `i|${i.debt.id}|${i.month}` }],
+      [{ text: 'Sonra', data: `il|${i.debt.id}|${i.month}` }, { text: 'Bu ay geç', data: `is|${i.debt.id}|${i.month}` }],
+    ],
+  };
+}
+
 /** Bota yazılan düz mesajlara tek cevap: bot yalnızca anımsatıcı gönderir */
 export const ONLY_NOTIFY = 'Ben yalnızca anımsatıcı gönderiyorum 🙂 Kayıtlarını MeLife uygulamasından ekleyebilirsin.';
 
@@ -181,7 +228,10 @@ export type Action =
   | { kind: 'later'; trackerId: string; date: string }
   | { kind: 'skip'; trackerId: string; date: string }
   | { kind: 'task'; taskId: string }
-  | { kind: 'contact'; personId: string; date: string };
+  | { kind: 'contact'; personId: string; date: string }
+  | { kind: 'inst'; debtId: string; month: string }
+  | { kind: 'instLater'; debtId: string; month: string }
+  | { kind: 'instSkip'; debtId: string; month: string };
 
 export function parseAction(data: string): Action | null {
   const [k, a, b] = data.split('|');
@@ -190,6 +240,9 @@ export function parseAction(data: string): Action | null {
   if (k === 's' && a && b) return { kind: 'skip', trackerId: a, date: b };
   if (k === 't' && a) return { kind: 'task', taskId: a };
   if (k === 'p' && a && b) return { kind: 'contact', personId: a, date: b };
+  if (k === 'i' && a && b) return { kind: 'inst', debtId: a, month: b };
+  if (k === 'il' && a && b) return { kind: 'instLater', debtId: a, month: b };
+  if (k === 'is' && a && b) return { kind: 'instSkip', debtId: a, month: b };
   return null;
 }
 
@@ -206,4 +259,7 @@ export const ACK: Record<Action['kind'], string> = {
   skip: '👌 Bugün geçildi',
   task: '✓ Görev tamamlandı',
   contact: '💛 Kaydedildi',
+  inst: '✓ Kaydedildi · hesabı uygulamadan seçebilirsin',
+  instLater: '⏰ 3 gün sonra bir daha sorarım',
+  instSkip: '👌 Bu ay sormayacağım',
 };
