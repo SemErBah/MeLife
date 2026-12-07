@@ -198,9 +198,11 @@ export function installmentsDue(debts: Debt[], txs: Transaction[], date: string)
   const out: InstallmentDue[] = [];
   for (const d of debts) {
     if (!d.plan || ledger.debt(d).remaining <= 0) continue;
-    const m = planView(d.plan, planPayments(d.plan, txs, d.id), date).current;
-    if (!m || m.left <= 0) continue;
-    out.push({ debt: d, month: m.month, due: m.due, paid: m.paid, left: Math.min(m.left, ledger.debt(d).remaining), ready: day >= (d.plan.day ?? 1) });
+    // Sıradaki açık taksit (önden ödenen aylar atlanır; geride kalan ay varsa önce o)
+    const m = planView(d.plan, planPayments(d.plan, txs, d.id, d), date).next;
+    const now = date.slice(0, 7);
+    if (!m || m.left <= 0 || m.month > now) continue;
+    out.push({ debt: d, month: m.month, due: m.due, paid: m.paid, left: Math.min(m.left, ledger.debt(d).remaining), ready: m.month < now || day >= (d.plan.day ?? 1) });
   }
   return out;
 }

@@ -130,6 +130,10 @@ describe('borç taksiti', () => {
     const full = { ...pay300, id: 'p2', amount: 700, method: 'cash' as const };
     expect(planUserMessages(at10({ transactions: [pay300, full] })).some((x) => x.key.startsWith('inst_'))).toBe(false);
   });
+  it('önden ödenmiş taksit için sormaz', () => {
+    const big = { ...pay300, id: 'p3', amount: 2000 };
+    expect(planUserMessages(at10({ transactions: [big] })).some((x) => x.key.startsWith('inst_'))).toBe(false);
+  });
   it('"Sonra" ertelemesi zamanı gelince bir daha sorar', () => {
     const z = { id: 'z1', debtId: 'ali', month: '2026-12', fireAt: dec.ms - 1 };
     expect(planUserMessages(at10({ fromMin: 11 * 60, snoozes: [z] })).map((x) => x.key)).toContain('z_z1');

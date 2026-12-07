@@ -160,10 +160,12 @@ function Nudges({ today, salaryMode }: { today: string; salaryMode: boolean }) {
   const todayDay = Number(today.slice(8));
   const installments = debts.flatMap((d) => {
     if (!d.plan || ledger.debt(d).remaining <= 0) return [];
-    const v = planView(d.plan, planPayments(d.plan, transactions, d.id), today);
-    const m = v.current;
-    if (!m || m.left <= 0) return [];
-    if (d.plan.day && d.plan.day - todayDay > 3) return [];
+    const v = planView(d.plan, planPayments(d.plan, transactions, d.id, d), today);
+    // Sıradaki açık taksit bu ayın ya da geçmiş bir ayın taksitiyse sor (önden ödendiyse sorma)
+    const m = v.next;
+    const nowMonth = today.slice(0, 7);
+    if (!m || m.month > nowMonth) return [];
+    if (m.month === nowMonth && d.plan.day && d.plan.day - todayDay > 3) return [];
     const key = `${d.id}-${m.month}`;
     if (hiddenPlans.includes(key)) return [];
     return [{ d, m, key }];

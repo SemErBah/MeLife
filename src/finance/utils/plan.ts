@@ -1,8 +1,8 @@
-import type { DebtPlan, Transaction } from '../types';
+import type { Debt, DebtPlan, Transaction } from '../types';
 
-/* Taksit planı: rehberdir. Her ay o ay yapılan ödemeler o ayın taksitine sayılır;
-   fazlası sonraki aylara geçer (önden ödeme). Eksik kalan ay sessizce "kısmi" görünür,
-   toplam fark tek satırda söylenir: "plana göre 700 geride". */
+/* Taksit planı: rehberdir. Ödeme ne zaman yapılırsa yapılsın sıradaki ödenmemiş taksitten düşer;
+   fazlası bir sonrakine geçer (Aralık'ta 2.000 ödersen Ocak ve Şubat kapanır). Eksik kalan ay
+   sessizce "kısmi" görünür, toplam fark tek satırda söylenir: "plana göre 700 geride". */
 
 export const monthOf = (date: string) => date.slice(0, 7);
 
@@ -28,47 +28,42 @@ export interface PlanView {
   paidSoFar: number;      // plan kurulduğundan beri ödenen
   diff: number;           // + önde, − geride
   current?: PlanMonth;    // bu ayın satırı
+  next?: PlanMonth;       // sıradaki ödenmemiş taksit
   done: boolean;          // planın tamamı ödendi
 }
 
-/** Plana sayılan ödemeler: planın kurulduğu günden sonra, bu borca 'pay' kayıtları */
-export function planPayments(plan: DebtPlan, txs: Transaction[], debtId: string) {
-  return txs.filter((t) => t.debtId === debtId && t.kind === 'debt' && t.debtAction === 'pay' && t.date >= plan.since);
+/** Plana sayılan ödemeler: planın kurulduğu günden sonra, bu borca 'pay' kayıtları.
+    Eski planlarda since ilk ayın 1'iydi; ilk plansa borcun açıldığı günden sayılır. */
+export function planPayments(plan: DebtPlan, txs: Transaction[], debtId: string, debt?: Pick<Debt, 'createdAt' | 'planHistory'>) {
+  const created = debt?.createdAt?.slice(0, 10);
+  const legacyFirst = !plan.exact && !debt?.planHistory?.length;
+  const since = legacyFirst && created && created < plan.since ? created : plan.since;
+  return txs.filter((t) => t.debtId === debtId && t.kind === 'debt' && t.debtAction === 'pay' && t.date >= since);
 }
 
 export function planView(plan: DebtPlan, payments: Pick<Transaction, 'amount' | 'date'>[], today: string): PlanView {
-  const byMonth = new Map<string, number>();
-  let early = 0; // plan başlamadan önce yapılan ödemeler ilk aya geçer
-  for (const p of payments) {
-    const m = monthOf(p.date);
-    if (m < plan.startMonth) early += p.amount;
-    else byMonth.set(m, (byMonth.get(m) ?? 0) + p.amount);
-  }
-  const last = addMonths(plan.startMonth, plan.installments.length - 1);
-  // Plan bittikten sonraki ödemeler son aya sayılır
-  for (const [m, v] of [...byMonth]) if (m > last) { byMonth.set(last, (byMonth.get(last) ?? 0) + v); byMonth.delete(m); }
-
   const now = monthOf(today);
-  let carry = early;
+  const paidSoFar = round(payments.reduce((a, p) => a + p.amount, 0));
+  // Sıradan doldur: her ödeme ilk açık taksite, fazlası sonrakine
+  let pool = paidSoFar;
   const months: PlanMonth[] = plan.installments.map((due, i) => {
     const month = addMonths(plan.startMonth, i);
-    const available = carry + (byMonth.get(month) ?? 0);
-    const paid = Math.min(available, due);
-    carry = available - paid;
-    const left = round(due - paid);
+    const paid = round(Math.min(pool, due));
+    pool = round(pool - paid);
+    const left = Math.max(round(due - paid), 0);
     const status: MonthStatus = left <= 0 ? 'paid' : month > now ? 'upcoming' : paid > 0 ? 'partial' : 'open';
-    return { month, due, paid: round(paid), left: Math.max(left, 0), status };
+    return { month, due, paid, left, status };
   });
 
   const dayPassed = (m: PlanMonth) => m.month < now || (m.month === now && (!plan.day || Number(today.slice(8)) >= plan.day));
   const expectedSoFar = round(months.filter(dayPassed).reduce((a, m) => a + m.due, 0));
-  const paidSoFar = round(payments.reduce((a, p) => a + p.amount, 0));
   return {
     months,
     expectedSoFar,
     paidSoFar,
     diff: round(paidSoFar - expectedSoFar),
     current: months.find((m) => m.month === now),
+    next: months.find((m) => m.left > 0),
     done: months.every((m) => m.status === 'paid'),
   };
 }
@@ -84,7 +79,7 @@ export function splitEven(total: number, n: number): number[] {
 
 /** Kalanı yeniden planla: eski plan geçmişe, ödemeler olduğu gibi kalır */
 export function replan(remaining: number, months: number, startMonth: string, today: string, day?: number): DebtPlan {
-  return { startMonth, installments: splitEven(remaining, months), since: today, ...(day ? { day } : {}) };
+  return { startMonth, installments: splitEven(remaining, months), since: today, exact: true, ...(day ? { day } : {}) };
 }
 
 /** "Aralık 2026" */

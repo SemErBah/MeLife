@@ -93,6 +93,26 @@ describe('taksit planı', () => {
     expect(v.months[1]).toMatchObject({ paid: 500, left: 500 });
     expect(v.diff).toBe(500);
   });
+  it('plan gelecek aydan başlasa da bu ayki ödeme ilk taksitten düşer, fazlası sonrakine geçer', () => {
+    const jan = { startMonth: '2027-01', installments: Array(10).fill(1000), since: '2026-12-02', exact: true };
+    const v = planView(jan, [{ amount: 2000, date: '2026-12-20' }], '2026-12-21');
+    expect(v.months[0]).toMatchObject({ month: '2027-01', paid: 1000, status: 'paid' });
+    expect(v.months[1]).toMatchObject({ month: '2027-02', paid: 1000, status: 'paid' });
+    expect(v.next?.month).toBe('2027-03');
+    expect(v.diff).toBe(2000);
+  });
+  it('sonraki ay yapılan ödeme önce geride kalan taksiti kapatır', () => {
+    const v = planView(plan, [{ amount: 300, date: '2026-12-07' }, { amount: 1000, date: '2027-01-06' }], '2027-01-07');
+    expect(v.months[0]).toMatchObject({ paid: 1000, status: 'paid' });
+    expect(v.months[1]).toMatchObject({ paid: 300, left: 700, status: 'partial' });
+    expect(v.next?.month).toBe('2027-01');
+  });
+  it('eski plan: ilk ayın birinden önce ama borç açıldıktan sonra yapılan ödeme sayılır', () => {
+    const old = { startMonth: '2027-01', installments: [1000, 1000], since: '2027-01-01' };
+    const txs = [tx({ kind: 'debt', debtAction: 'pay', debtId: 'd', amount: 300, date: '2026-12-10' })];
+    expect(planPayments(old, txs, 'd', { createdAt: '2026-12-05T10:00:00Z' })).toHaveLength(1);
+    expect(planPayments(old, txs, 'd', { createdAt: '2026-12-05T10:00:00Z', planHistory: [old] })).toHaveLength(0);
+  });
   it('eşit olmayan taksitler ve bitiş', () => {
     const p = { startMonth: '2026-12', installments: [500, 1500], since: '2026-12-01' };
     const v = planView(p, [{ amount: 500, date: '2026-12-02' }, { amount: 1500, date: '2027-03-01' }], '2027-03-02');

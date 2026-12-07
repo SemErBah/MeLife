@@ -17,9 +17,10 @@ export function DebtRow({ d }: { d: Debt }) {
   const st = ledger.debt(d);
   const k = debtKind(d);
   const today = financeToday();
-  const v = d.plan && st.remaining > 0 ? planView(d.plan, planPayments(d.plan, transactions, d.id), today) : null;
-  const sub = v?.current
-    ? `${monthLabel(v.current.month, false)}: ${fmt(v.current.paid)} / ${fmt(v.current.due)}`
+  const v = d.plan && st.remaining > 0 ? planView(d.plan, planPayments(d.plan, transactions, d.id, d), today) : null;
+  const nx = v?.next;
+  const sub = nx
+    ? `${nx.month > today.slice(0, 7) ? 'Sıradaki · ' : ''}${monthLabel(nx.month, false)}: ${fmt(nx.paid)} / ${fmt(nx.due)}`
     : d.dueDate && st.remaining > 0 ? `${fmtShort(d.dueDate)} · ${daysLeftLabel(daysUntil(d.dueDate)).toLowerCase()}`
       : k === 'person' ? (d.note || 'Kişi') : (d.bankName && d.bankName !== 'Diğer' ? d.bankName : d.type);
   return (

@@ -62,6 +62,7 @@ export interface DebtPlan {
   day?: number;               // ayın kaçı (hatırlatma için)
   installments: number[];     // ay ay tutarlar (eşit olmak zorunda değil)
   since: string;              // planın kurulduğu gün: bu tarihten sonraki ödemeler plana sayılır
+  exact?: boolean;            // since gerçekten kuruluş günü (eski planlarda ilk ayın 1'iydi)
 }
 
 export interface Debt {

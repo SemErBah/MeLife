@@ -91,7 +91,7 @@ function DebtView({ debt: d, go }: { debt: Debt; go: (s: Screen) => void }) {
   const history = useMemo(() => transactions
     .filter((t) => t.debtId === d.id || t.toDebtId === d.id)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? '').localeCompare(a.time ?? '')), [transactions, d.id]);
-  const view = d.plan ? planView(d.plan, planPayments(d.plan, transactions, d.id), today) : null;
+  const view = d.plan ? planView(d.plan, planPayments(d.plan, transactions, d.id, d), today) : null;
   const days = d.dueDate ? daysUntil(d.dueDate) : null;
   const labels = ACTION_LABEL[dirOf(d)];
 
@@ -223,7 +223,7 @@ function PlanBlock({ plan, view, owe, onReplan }: { plan: DebtPlan; view: Return
 
 function PlanRow({ m, owe, current }: { m: PlanMonth; owe: boolean; current: boolean }) {
   const label = m.status === 'paid' ? (owe ? 'ödendi' : 'geldi')
-    : m.status === 'upcoming' ? 'bekliyor'
+    : m.status === 'upcoming' ? (m.paid > 0 ? `${fmt(m.left)} kaldı` : 'bekliyor')
       : m.status === 'partial' ? `${fmt(m.left)} kaldı` : current ? 'bu ay' : 'ödenmedi';
   return (
     <li className={`flex items-center gap-2 text-sm ${current ? 'font-semibold' : ''}`}>
@@ -245,7 +245,7 @@ function PlanEditor({ debt: d, onDone }: { debt: Debt; onDone: () => void }) {
   const remaining = ledger.debt(d).remaining;
   const today = financeToday();
   const [months, setMonths] = useState(d.plan ? String(d.plan.installments.length) : '10');
-  const [start, setStart] = useState(monthOf(today));
+  const [start, setStart] = useState(d.plan ? monthOf(today) : addMonths(monthOf(today), 1));
   const [day, setDay] = useState(d.plan?.day ? String(d.plan.day) : '');
   const [total, setTotal] = useState(String(remaining));
   const n = Math.min(Math.max(Number(months) || 0, 0), 120);
@@ -257,8 +257,8 @@ function PlanEditor({ debt: d, onDone }: { debt: Debt; onDone: () => void }) {
   const save = async () => {
     if (!installments.length) return;
     const dd = Number(day);
-    // Yeni plan: ilk aydan itibaren ödemeler sayılır. Yeniden plan: eski ödemeler eski plana ait, bugünden sayar.
-    const plan = { ...replan(t, n, start, d.plan ? today : `${start}-01`, dd >= 1 && dd <= 31 ? dd : undefined), installments };
+    // Toplam = bugünkü kalan; bugünden sonraki her ödeme sıradaki taksitten düşer (ilk ay gelecekte olsa bile)
+    const plan = { ...replan(t, n, start, today, dd >= 1 && dd <= 31 ? dd : undefined), installments };
     if (await run(() => setPlan(d, plan), 'Plan kaydedildi')) onDone();
   };
   const clear = async () => {
@@ -269,7 +269,7 @@ function PlanEditor({ debt: d, onDone }: { debt: Debt; onDone: () => void }) {
   return (
     <div className="space-y-5">
       <p className="text-sm text-text-muted">
-        {d.plan ? 'Kalanı yeniden böl. Eski ödemeler olduğu gibi kalır; yeni plan bugünden itibaren sayar.' : 'Taksit planı bir rehber: her ay ne kadar ödediğini gösterir, fazlasını sonraki aya sayar.'}
+        {d.plan ? 'Kalanı yeniden böl. Eski ödemeler olduğu gibi kalır; yeni plan bugünden itibaren sayar.' : 'Taksit planı bir rehber. Ne zaman ödersen öde, ödeme sıradaki taksitten düşer; fazlası bir sonrakine geçer.'}
       </p>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Toplam"><input className="input num text-lg font-bold" inputMode="decimal" value={total} onChange={(e) => { setTotal(num(e.target.value)); setCustom(null); }} /></Field>
@@ -335,8 +335,9 @@ function DebtEventForm({ debt: d, action: initial, txId, onDone }: { debt: Debt;
   const value = parseAmount(amount);
   const doneFn = onDone ?? close;
 
-  const view = d.plan ? planView(d.plan, planPayments(d.plan, transactions.filter((t) => t.id !== txId), d.id), today) : null;
-  const monthLeft = view?.current && view.current.left > 0 ? view.current.left : 0;
+  const view = d.plan ? planView(d.plan, planPayments(d.plan, transactions.filter((t) => t.id !== txId), d.id, d), today) : null;
+  const next = view?.next;
+  const monthLeft = next && next.left > 0 ? next.left : 0;
   const remainingNow = tx ? st.remaining + (tx.debtAction === 'add' ? -tx.amount : tx.amount) : st.remaining;
 
   const pickMethod = (m: PayMethod) => {
@@ -394,7 +395,7 @@ function DebtEventForm({ debt: d, action: initial, txId, onDone }: { debt: Debt;
       <AmountBig value={amount} onChange={setAmount} autoFocus={!tx} />
       <div className="flex gap-1.5 justify-center flex-wrap -mt-3">
         {action === 'pay' && monthLeft > 0 && monthLeft < remainingNow && (
-          <button type="button" onClick={() => setAmount(String(monthLeft))} className="pill">Bu ayın kalanı · {fmt(monthLeft)}</button>
+          <button type="button" onClick={() => setAmount(String(monthLeft))} className="pill">{monthLabel(next!.month, false)} taksiti · {fmt(monthLeft)}</button>
         )}
         {action === 'pay' && debtKind(d) === 'card' && remainingNow > 0 && (
           <button type="button" onClick={() => setAmount(String(Math.ceil(minPayment({ ...d, totalAmount: st.total, paidAmount: st.paid }))))} className="pill">Asgari</button>
@@ -471,6 +472,8 @@ function DebtForm({ id, direction, onDone }: { id?: string; direction?: DebtDire
   const [withPlan, setWithPlan] = useState(false);
   const [months, setMonths] = useState('10');
   const [day, setDay] = useState('');
+  const [firstNext, setFirstNext] = useState(true);
+  const firstMonth = firstNext ? addMonths(monthOf(today), 1) : monthOf(today);
   const value = parseAmount(amount || '0');
   const isPerson = kind === 'person';
   const isCard = kind === 'card';
@@ -509,7 +512,7 @@ function DebtForm({ id, direction, onDone }: { id?: string; direction?: DebtDire
       if (withPlan && n > 0 && value > 0) {
         const dd = Number(day);
         await setPlan({ ...base, id: newId, totalAmount: value, paidAmount: 0, isPaidOff: false, createdAt: '' },
-          { startMonth: monthOf(today), installments: splitEven(value, n), since: `${monthOf(today)}-01`, ...(dd >= 1 && dd <= 31 ? { day: dd } : {}) });
+          { startMonth: firstMonth, installments: splitEven(value, n), since: today, exact: true, ...(dd >= 1 && dd <= 31 ? { day: dd } : {}) });
       }
     }, 'Eklendi');
     if (ok) open({ t: 'debt', id: newId });
@@ -546,8 +549,15 @@ function DebtForm({ id, direction, onDone }: { id?: string; direction?: DebtDire
         <div className="space-y-3">
           <ToggleRow checked={withPlan} onChange={setWithPlan} label="Taksitlendirdim" hint="Ay ay ne kadar ödediğini gösteririm; plan bir rehber." />
           {withPlan && (
+            <div>
+              <p className="field-label">İlk taksit</p>
+              <Chips options={[{ value: 'now', label: `Bu ay (${monthLabel(monthOf(today), false)})` }, { value: 'next', label: `Gelecek ay (${monthLabel(addMonths(monthOf(today), 1), false)})` }]}
+                value={firstNext ? 'next' : 'now'} onChange={(v) => setFirstNext(v === 'next')} />
+            </div>
+          )}
+          {withPlan && (
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Kaç ay?" hint={n > 0 ? `${n} × ${fmt(splitEven(value, n)[0] ?? 0)} · ${monthLabel(monthOf(today))}'dan` : undefined}>
+              <Field label="Kaç ay?" hint={n > 0 ? `${n} × ${fmt(splitEven(value, n)[0] ?? 0)}` : undefined}>
                 <input className="input num" inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value.replace(/\D/g, '').slice(0, 3))} />
               </Field>
               <Field label="Ayın kaçı? (isteğe bağlı)"><input className="input num" inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="—" /></Field>
